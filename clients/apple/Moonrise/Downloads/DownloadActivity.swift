@@ -52,6 +52,17 @@ final class DownloadActivityController {
     }
 }
 
+/// What `ContinuedDownloadTask` uses of a continued-processing task (a test stands in for one).
+protocol ContinuedTask: AnyObject {
+    var progress: Progress { get }
+    var expirationHandler: (() -> Void)? { get set }
+    func updateTitle(_ title: String, subtitle: String)
+    func setTaskCompleted(success: Bool)
+}
+
+@available(iOS 26.0, *)
+extension BGContinuedProcessingTask: ContinuedTask {}
+
 /// iOS 26 continued processing: a user-initiated task that keeps the app running in the
 /// background with a system progress UI while downloads (notably over the tailnet) are in flight.
 @available(iOS 26.0, *)
@@ -60,23 +71,21 @@ final class ContinuedDownloadTask {
     static let shared = ContinuedDownloadTask()
     private static let prefix = AppInfo.bundleId + ".downloads."
 
-    private var task: BGContinuedProcessingTask?
+    private var task: (any ContinuedTask)?
     private var pendingIdentifier: String?
+
+    /// The task the system is running now (tests).
+    var current: (any ContinuedTask)? { task }
 
     func begin(title: String) {
         guard task == nil, pendingIdentifier == nil else { return }
         let identifier = Self.prefix + UUID().uuidString
         pendingIdentifier = identifier
+        // The launch handler runs on the queue given here, the main one.
         BGTaskScheduler.shared.register(forTaskWithIdentifier: identifier, using: .main) { [weak self] t in
             MainActor.assumeIsolated {
                 guard let self, let t = t as? BGContinuedProcessingTask else { return }
-                self.task = t
-                self.pendingIdentifier = nil
-                t.progress.totalUnitCount = 1000
-                t.expirationHandler = { [weak self] in
-                    // System reclaimed us; URLSession downloads continue on their own.
-                    MainActor.assumeIsolated { self?.task = nil }
-                }
+                self.started(t)
             }
         }
         let request = BGContinuedProcessingTaskRequest(identifier: identifier, title: title, subtitle: "Preparing…")
@@ -85,6 +94,30 @@ final class ContinuedDownloadTask {
             try BGTaskScheduler.shared.submit(request)
         } catch {
             pendingIdentifier = nil
+        }
+    }
+
+    /// The system started the task.
+    func started(_ t: any ContinuedTask) {
+        task = t
+        pendingIdentifier = nil
+        t.progress.totalUnitCount = 1000
+        t.expirationHandler = { @Sendable [weak self, weak t] in
+            guard let t else { return }
+            self?.expired(t)
+        }
+    }
+
+    /// The system takes the task back (the user stopped it, or it needs the resources). The
+    /// framework calls the expiration handler on a queue of its own, not the launch handler's
+    /// (the main one), so nothing here may assume the main actor: the task is ended where we are (as the system expects of
+    /// an expired task, or it ends the app), and forgotten on the main actor. Downloads go on
+    /// while the app runs (say, playing in Picture in Picture).
+    nonisolated func expired(_ t: any ContinuedTask) {
+        t.setTaskCompleted(success: false)
+        let id = ObjectIdentifier(t)
+        Task { @MainActor in
+            if let task = self.task, ObjectIdentifier(task) == id { self.task = nil }
         }
     }
 
