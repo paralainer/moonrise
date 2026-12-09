@@ -27,10 +27,79 @@ final class LocalHLSServer: @unchecked Sendable {
     static let fileWait: TimeInterval = 60
 
     /// The playlist URL for a download, nil if the server can't start.
+    ///
+    /// The listener is checked first, on the loopback (nothing leaves the device): iOS takes a
+    /// listening socket away while the app is suspended in the background, and says nothing about
+    /// it, so a listener made before that answers no more ("Could not connect to the server." from
+    /// AVPlayer). One that doesn't answer is made again.
     func url(for id: UUID, growing: Bool) async -> URL? {
-        guard let port = await start() else { return nil }
+        guard let port = await listeningPort() else { return nil }
         return URL(string: "http://127.0.0.1:\(port)/dl/\(id.uuidString)/\(growing ? "l" : "v")/master.m3u8")
     }
+
+    /// The port of a listener that accepts connections now.
+    private func listeningPort() async -> UInt16? {
+        if let port = await start(), await Self.answers(port: port) { return port }
+        restart()
+        return await start()
+    }
+
+    /// Drops the listener (it no longer accepts): the next `start` makes a new one.
+    private func restart() {
+        lock.lock()
+        let old = listener
+        listener = nil
+        port = nil
+        lock.unlock()
+        #if DEBUG
+        fputs("MoonriseLocalHLS: the listener stopped accepting connections: a new one\n", stderr)
+        #endif
+        old?.stateUpdateHandler = nil
+        old?.newConnectionHandler = nil
+        old?.cancel()
+    }
+
+    /// The listener on the port answers an HTTP request on the loopback, within a second (an
+    /// accepted connection isn't enough: a socket the system took away can still be connected to).
+    static func answers(port: UInt16, timeout: TimeInterval = 1) async -> Bool {
+        guard let p = NWEndpoint.Port(rawValue: port) else { return false }
+        let c = NWConnection(host: "127.0.0.1", port: p, using: .tcp)
+        let once = Once()
+        return await withCheckedContinuation { (k: CheckedContinuation<Bool, Never>) in
+            func finish(_ ok: Bool) {
+                guard once.claim() else { return }
+                c.stateUpdateHandler = nil
+                c.cancel()
+                k.resume(returning: ok)
+            }
+            c.stateUpdateHandler = { state in
+                switch state {
+                case .ready:
+                    c.send(content: Data("HEAD /alive HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n".utf8), completion: .idempotent)
+                    c.receive(minimumIncompleteLength: 1, maximumLength: 512) { data, _, _, _ in
+                        finish(String(decoding: data ?? Data(), as: UTF8.self).hasPrefix("HTTP/1.1 "))
+                    }
+                case .failed, .waiting, .cancelled: finish(false)
+                default: break
+                }
+            }
+            c.start(queue: .global())
+            DispatchQueue.global().asyncAfter(deadline: .now() + timeout) { finish(false) }
+        }
+    }
+
+    #if DEBUG
+    /// Test seam: what iOS does to the listener while the app is suspended: its socket goes, and
+    /// nothing tells the listener (it still looks ready, on the same port).
+    func debugReclaimSocket() {
+        lock.lock()
+        let l = listener
+        lock.unlock()
+        l?.stateUpdateHandler = nil
+        l?.newConnectionHandler = nil
+        l?.cancel()
+    }
+    #endif
 
     private func start() async -> UInt16? {
         await withCheckedContinuation { (c: CheckedContinuation<UInt16?, Never>) in
@@ -208,6 +277,13 @@ final class LocalHLSServer: @unchecked Sendable {
         if method != "HEAD" { out.append(body) }
         c.send(content: out, completion: .contentProcessed { _ in c.cancel() })
     }
+}
+
+/// Lets one caller through, once (thread-safe).
+private final class Once: @unchecked Sendable {
+    private let lock = NSLock()
+    private var done = false
+    func claim() -> Bool { lock.lock(); defer { lock.unlock() }; if done { return false }; done = true; return true }
 }
 
 /// A thread-safe one-way flag.

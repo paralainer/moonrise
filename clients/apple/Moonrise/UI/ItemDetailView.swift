@@ -99,6 +99,12 @@ struct ItemDetailView: View {
         #endif
         .inlineTitle()
         .task {
+            // A download plays from the device at once; the page loads (or doesn't) meanwhile.
+            if let autoplay, !autoplayed, let target = focus,
+               OfflineTitlePage.playsAtOnce(target, records: DownloadManager.shared.records) {
+                autoplayed = true
+                play(PlaybackRequest(target: .server(source, target), startAt: autoplay.startAt))
+            }
             await load()
             if let autoplay, !autoplayed, let target = focus, target.isPlayable {
                 autoplayed = true

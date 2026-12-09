@@ -48,9 +48,11 @@ object Versions {
     /**
      * Whether a title opened to play can start: a list's item only says how many versions it has,
      * so one with several waits for the page's load (`finished` also when that failed), which says
-     * which one plays and where it was left.
+     * which one plays and where it was left. A download (`downloaded`) plays at once: it is the
+     * version on the device, and nothing on the way to playing it waits for the server.
      */
-    fun readyToAutoplay(item: Item, finished: Boolean): Boolean = finished || item.hasVersions || (item.versions ?: 0) <= 1
+    fun readyToAutoplay(item: Item, finished: Boolean, downloaded: Boolean = false): Boolean =
+        downloaded || finished || item.hasVersions || (item.versions ?: 0) <= 1
 }
 
 /** One Mark as Watched / Mark as Unwatched action (`WatchAction`). */

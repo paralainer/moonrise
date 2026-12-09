@@ -19,9 +19,8 @@ extension PlayerModel {
         subtitle = record.subtitle
         if let id = record.itemId { RecentsStore.record(source: record.sourceId, itemId: id, titleId: record.item?.titleId) }
         segments = record.segments ?? []
-        // At launch the route may not be known yet: wait for it (it decides how to play).
-        let route = ConnectionRouter.shared.route(to: record.sourceId)
-        if record.isSegmented, record.state != .completed, route == nil || route == .checking { await ConnectionRouter.shared.ready() }
+        // Nothing here waits for the server: what the router knows now decides (still checking,
+        // at launch: not reachable, so a download still downloading plays what is on the device).
         let reachable = serverReachable(record.sourceId)
         var start = explicitStart ?? request.startAt ?? resumePosition(record)
         let url: URL

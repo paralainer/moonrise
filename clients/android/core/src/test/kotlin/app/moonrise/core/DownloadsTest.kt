@@ -16,6 +16,35 @@ class DownloadsTest {
     private fun episode(id: String, s: Int, e: Int, show: String = "show1") =
         Item(id = id, kind = "episode", title = "E$e", seriesId = show, seriesTitle = show, seasonId = "s$s", seasonNo = s, episodeNo = e)
 
+    /**
+     * A download plays at once with its server out of reach: nothing on the way to playing it waits
+     * for the server (playing one still downloading asked the server first and waited for the
+     * answer; a title page opened to play one with several versions waited for the page's load).
+     */
+    @Test
+    fun aDownloadPlaysWithoutWaitingForTheServer() {
+        // The page plays it before it loads, whatever the list said of its versions.
+        val listed = Item(id = "m", kind = "movie", versions = 2)
+        assertTrue(Versions.readyToAutoplay(listed, finished = false, downloaded = true))
+        assertFalse(Versions.readyToAutoplay(listed, finished = false))
+        // Still downloading, the server not known to answer (still being asked, at launch): what is
+        // on the device, as a growing playlist.
+        assertTrue(DownloadRules.playsGrowing(completed = false, serverAnswers = false, restart = false))
+        assertFalse(DownloadRules.playsGrowing(completed = false, serverAnswers = true, restart = false))
+        assertFalse(DownloadRules.playsGrowing(completed = true, serverAnswers = false, restart = false))
+        assertFalse(DownloadRules.playsGrowing(completed = false, serverAnswers = false, restart = true))
+        // The player and the page go by them, and the player asks nothing of the server first.
+        val player = java.io.File("../shared/src/main/kotlin/app/moonrise/shared/player/PlayerModel.kt").readText()
+        val start = player.substringAfter("fun start() {").substringBefore("open(start, autoplay = true)")
+        assertTrue(start.contains("startLocal(rec)"))
+        assertFalse(start.contains("ServerReach.refresh()"))
+        assertFalse(start.contains("ServerReach.ready("))
+        assertTrue(player.contains("ServerReach.checked && ServerReach.canReach(it.serverId)"))
+        assertTrue(player.contains("DownloadRules.playsGrowing("))
+        val page = java.io.File("../phone/src/main/kotlin/app/moonrise/phone/ui/TitleScreen.kt").readText()
+        assertTrue(page.contains("downloaded = Downloads.playable(it.id) != null"))
+    }
+
     @Test
     fun playableOnceSomethingIsDown() {
         assertTrue(rec("a").isPlayable)
