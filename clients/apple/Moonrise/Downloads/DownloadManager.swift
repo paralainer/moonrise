@@ -438,6 +438,14 @@ final class DownloadManager: NSObject {
         didStartWork(title: rec.title, keepAppAlive: isTailnet(rec.sourceId))
     }
 
+    #if DEBUG
+    /// Test seam: a download, as if made here (its files are the test's to put in place).
+    func debugAdd(_ rec: DownloadRecord) {
+        records.insert(rec, at: 0)
+        refreshBadges()
+    }
+    #endif
+
     func delete(_ id: UUID) {
         if let rec = record(id), let job = rec.moonriseJobId, rec.state != .completed,
            let source = SourceStore.shared.source(rec.sourceId), let client = MediaServers.client(for: source), let base = client.moonriseBaseURL {

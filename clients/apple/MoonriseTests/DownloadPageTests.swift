@@ -38,6 +38,27 @@ import Testing
         #expect(autoplay == Autoplay(startAt: nil))
     }
 
+    /// A page opened to play a download plays it before the page loads (loading waits for the
+    /// server, which may not answer); a title that isn't on the device yet waits for the page.
+    @Test func aDownloadPlaysBeforeItsPageLoads() {
+        let film = Fixture.movie("m1")
+        let ep = episode("e2", season: 1, number: 2)
+        var running = record(ep, state: .downloading)
+        running.setBase = "/v1/items/e2/offline/copy"
+        running.segmentCount = 10
+        running.segmentsDone = 2
+        var queued = record(Fixture.movie("m2"), state: .queued)
+        queued.setBase = "/v1/items/m2/offline/copy"
+        queued.segmentCount = 10
+        let records = [record(film), running, queued]
+        #expect(OfflineTitlePage.playsAtOnce(film, records: records))
+        // Still downloading: the part on the device plays.
+        #expect(OfflineTitlePage.playsAtOnce(ep, records: records))
+        // Nothing on the device yet, or not downloaded: the server's stream, once the page knows it.
+        #expect(!OfflineTitlePage.playsAtOnce(Fixture.movie("m2"), records: records))
+        #expect(!OfflineTitlePage.playsAtOnce(Fixture.movie("m3"), records: records))
+    }
+
     /// An episode's download opens its show's page on that episode (the page opens an episode's
     /// show with the episode selected); Play from Beginning asks for 0.
     @Test func anEpisodesDownloadOpensOnTheEpisodeFromTheStart() {

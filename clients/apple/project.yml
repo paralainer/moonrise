@@ -220,6 +220,10 @@ targets:
       - path: TestMedia/route-change-stream
         type: folder
         buildPhase: resources
+      # A small generated segmented download, as the app saves one (OfflinePlaybackTests).
+      - path: TestMedia/offline-download
+        type: folder
+        buildPhase: resources
     dependencies:
       - target: Moonrise
     settings:

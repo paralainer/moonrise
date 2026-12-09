@@ -254,6 +254,15 @@ object DownloadRules {
     }
 
     /** "sub-4.srt" → 4. */
+    /**
+     * Whether a download plays from a growing playlist (it ends where the downloaded part does):
+     * not complete, and its server not known to answer. Decided with what is known when it
+     * starts (nothing waits for the server first): still being asked, at launch, counts as not
+     * answering. A restart (a stall) keeps the whole timeline.
+     */
+    fun playsGrowing(completed: Boolean, serverAnswers: Boolean, restart: Boolean): Boolean =
+        !completed && !serverAnswers && !restart
+
     fun trackIndex(file: String): Int? = file.substringAfterLast('/').takeIf { it.startsWith("sub-") && it.endsWith(".srt") }?.removePrefix("sub-")?.removeSuffix(".srt")?.toIntOrNull()
 
     /** "video/12.m4s" → 12. */

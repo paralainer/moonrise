@@ -143,7 +143,9 @@ fun TitleScreen(route: Route.Title, signOut: () -> Unit) {
     }
 
     // Opened to play (a card's Play, a link): once the page knows what to play.
-    val readyToAutoplay = focus?.let { Versions.readyToAutoplay(it, finished = !state.loading && (state.loaded || state.error != null)) } == true
+    val readyToAutoplay = focus?.let {
+        Versions.readyToAutoplay(it, finished = !state.loading && (state.loaded || state.error != null), downloaded = Downloads.playable(it.id) != null)
+    } == true
     LaunchedEffect(focus?.id, readyToAutoplay) {
         val a = route.autoplay ?: return@LaunchedEffect
         val f = focus ?: return@LaunchedEffect

@@ -13,6 +13,12 @@ struct OfflineTitlePage: Equatable {
         season.flatMap { episodesBySeason[$0.id] } ?? []
     }
 
+    /// A page opened to play `target` plays it before it loads: its download plays from the
+    /// device, and nothing on the way to playing it may wait for the server.
+    static func playsAtOnce(_ target: MediaItem, records: [DownloadRecord]) -> Bool {
+        records.contains { $0.itemId == target.id && $0.isPlayable }
+    }
+
     /// The season an episode is in on this page.
     func season(of episode: MediaItem?) -> MediaItem? {
         guard let episode else { return nil }

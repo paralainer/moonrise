@@ -30,6 +30,7 @@ import app.moonrise.core.AudioCandidate
 import app.moonrise.core.ClientRules
 import app.moonrise.core.ScreenAwake
 import app.moonrise.core.DownloadRecord
+import app.moonrise.core.DownloadRules
 import app.moonrise.core.DownloadState
 import app.moonrise.core.LocalReport
 import app.moonrise.core.Item
@@ -343,9 +344,7 @@ class PlayerModel(
     private var closed = false
 
     /** The player is stopped (the app went to the background): [open] brings it back. */
-    val stopped: Boolean get() = run == null && !starting
-    /** A download is about to start (asking for the server first). */
-    private var starting = false
+    val stopped: Boolean get() = run == null
     /** Where playback is, or was when it stopped. */
     var position: Double? = requestedStart
         private set
@@ -368,12 +367,9 @@ class PlayerModel(
     fun start() {
         val rec = local
         if (rec != null) {
-            // An incomplete download plays differently with no server: ask first.
-            if (rec.state == DownloadState.Completed) startLocal(rec)
-            else {
-                starting = true
-                scope.launch { ServerReach.refresh(); starting = false; if (!closed) startLocal(rec) }
-            }
+            // From the device, at once: nothing waits for the server (what is known of it now
+            // decides how a download still downloading plays).
+            startLocal(rec)
             return
         }
         if (item.isEpisode && item.seriesId != null) scope.launch {
@@ -396,7 +392,8 @@ class PlayerModel(
 
     // ------------------------------------------------------------------ a download, from the device
 
-    private val serverReachable: Boolean get() = local?.let { ServerReach.canReach(it.serverId) } == true
+    /** The download's server is known to answer (not yet asked, at launch: no). */
+    private val serverReachable: Boolean get() = local?.let { ServerReach.checked && ServerReach.canReach(it.serverId) } == true
 
     /** Whether Search Online can be offered: the server does the searching. */
     val canSearchSubtitles: Boolean get() = local == null || serverReachable
@@ -440,7 +437,7 @@ class PlayerModel(
         problem = null
         buffering = true
         // Not complete and no server: the playlist ends where the download does.
-        val growing = rec.state != DownloadState.Completed && !serverReachable && !restart
+        val growing = DownloadRules.playsGrowing(rec.state == DownloadState.Completed, serverReachable, restart)
         var from = start
         if (growing) {
             val edge = Downloads.contiguousSeconds(rec)
