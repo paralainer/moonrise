@@ -4,6 +4,8 @@ import SwiftUI
 struct MoonriseApp: App {
     #if os(iOS)
     @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
+    #elseif os(macOS)
+    @NSApplicationDelegateAdaptor(MacAppDelegate.self) private var appDelegate
     #endif
 
     /// Hosting the unit tests (MoonriseTests): the app starts nothing (no downloads, no server
@@ -24,7 +26,9 @@ struct MoonriseApp: App {
     }
 
     var body: some Scene {
-        WindowGroup {
+        // On the Mac, the one main window (MacWindow): the Window menu and the Dock open it again
+        // by this id after it was closed.
+        WindowGroup(id: MainWindowReopen.sceneID) {
             if Self.isUnitTesting {
                 Color.clear
             } else {

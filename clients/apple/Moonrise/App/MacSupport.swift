@@ -4,8 +4,9 @@ import SwiftUI
 
 // The Mac's window, menu bar and keyboard: one main window (its frame remembered, a minimum
 // size, full screen with the green button or ⌃⌘F), tabs in the View menu (⌘1–⌘4, ⌘F for
-// Search), Settings in the app menu (⌘,), and a Playback menu that drives the player on screen
-// (Space, ←/→, ↑/↓, M, F) as the Apple TV app, QuickTime and IINA do.
+// Search), Settings in the app menu (⌘,), a Playback menu that drives the player on screen
+// (Space, ←/→, ↑/↓, M, F), and, once the window is closed, the Window menu's Moonrise item (⌘0)
+// or a click on the Dock icon to bring it back (MainWindowReopen).
 
 /// The app's main window and whether it is in full screen.
 @MainActor
@@ -17,6 +18,47 @@ final class MacWindow {
     @ObservationIgnored private var observers: [NSObjectProtocol] = []
 
     static let minSize = MacWindowSize.min
+    /// Opens a new main window; set by the window's own view (MacWindowReader), for the Dock.
+    @ObservationIgnored var openNewWindow: OpenWindowAction?
+
+    /// The main window as MainWindowReopen sees it; nil once it was closed.
+    var main: MainWindowReopen.Window? {
+        guard let w = window else { return nil }
+        return MainWindowReopen.Window(minimized: w.isMiniaturized)
+    }
+
+    /// The Window menu's item for the main window (⌘0).
+    func showMain(open: OpenWindowAction) {
+        perform(MainWindowReopen.menuItem(main: main), open: open)
+    }
+
+    /// A click on the Dock icon (MacAppDelegate). False when it was handled here, so the system
+    /// adds nothing of its own.
+    func dockClick(hasVisibleWindows: Bool) -> Bool {
+        let action = MainWindowReopen.dockClick(main: main, hasVisibleWindows: hasVisibleWindows)
+        guard action != .nothing, let open = openNewWindow else { return true }
+        perform(action, open: open)
+        return false
+    }
+
+    private func perform(_ action: MainWindowReopen, open: OpenWindowAction) {
+        switch action {
+        case .openNew: open(id: MainWindowReopen.sceneID)
+        case .unminimize: window?.deminiaturize(nil); window?.makeKeyAndOrderFront(nil)
+        case .bringToFront: window?.makeKeyAndOrderFront(nil)
+        case .nothing: return
+        }
+        NSApp.activate()
+    }
+
+    /// The window closed (the app keeps running: downloads go on). The next one attaches anew.
+    private func detach(_ w: NSWindow) {
+        guard w === window else { return }
+        observers.forEach(NotificationCenter.default.removeObserver)
+        observers = []
+        window = nil
+        isFullScreen = false
+    }
 
     func attach(_ w: NSWindow) {
         guard w !== window else { return }
@@ -47,6 +89,10 @@ final class MacWindow {
             // AppKit puts back the toolbar it had before full screen: show ours as it should be.
             nc.addObserver(forName: NSWindow.didExitFullScreenNotification, object: w, queue: .main) { _ in
                 MainActor.assumeIsolated { MacWindow.shared.applyToolbar() }
+            },
+            nc.addObserver(forName: NSWindow.willCloseNotification, object: w, queue: .main) { note in
+                guard let closed = note.object as? NSWindow else { return }
+                MainActor.assumeIsolated { MacWindow.shared.detach(closed) }
             },
             nc.addObserver(forName: NSWindow.willExitFullScreenNotification, object: w, queue: .main) { _ in
                 MainActor.assumeIsolated {
@@ -87,9 +133,13 @@ final class MacWindow {
     }
 }
 
-/// Finds the window it is in and hands it to `MacWindow`.
+/// Finds the window it is in and hands it to `MacWindow`, with the action that opens another
+/// (for a Dock click after the window was closed).
 struct MacWindowReader: NSViewRepresentable {
-    func makeNSView(context: Context) -> NSView { Reader() }
+    func makeNSView(context: Context) -> NSView {
+        MacWindow.shared.openNewWindow = context.environment.openWindow
+        return Reader()
+    }
     func updateNSView(_ nsView: NSView, context: Context) {}
     private final class Reader: NSView {
         override func viewDidMoveToWindow() {
@@ -197,11 +247,40 @@ struct MoonriseCommands: Commands {
         }
         CommandMenu("Playback") { PlaybackMenuItems() }
         CommandGroup(before: .toolbar) { TabMenuItems() }
+        // Window: the main window, also once it was closed (it opens again).
+        CommandGroup(before: .windowList) { MainWindowMenuItem() }
     }
 
     private func showSearch() {
         nav.tab = 2
         MacSearchFocus.shared.request += 1
+    }
+}
+
+/// Window: Moonrise (⌘0) brings the main window to the front, out of the Dock, or back after it
+/// was closed.
+private struct MainWindowMenuItem: View {
+    @Environment(\.openWindow) private var openWindow
+    var body: some View {
+        Button(MacWindow.appName) { MacWindow.shared.showMain(open: openWindow) }
+            .keyboardShortcut("0", modifiers: .command)
+        Divider()
+    }
+}
+
+/// A click on the Dock icon with the main window closed opens it again.
+@MainActor
+final class MacAppDelegate: NSObject, NSApplicationDelegate {
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        MacWindow.shared.dockClick(hasVisibleWindows: flag)
+    }
+}
+
+extension MacWindow {
+    /// The app's name as the Dock shows it (Moonrise, or Moonrise Dev).
+    nonisolated static var appName: String {
+        (Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String)
+            ?? (Bundle.main.object(forInfoDictionaryKey: "CFBundleName") as? String) ?? "Moonrise"
     }
 }
 
